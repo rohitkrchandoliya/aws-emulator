@@ -381,21 +381,33 @@ const MIN_MAX_RESULTS: usize = 5;
 /// smithy_query(query="doc",shape="DescribeTransitGatewayRouteTablesRequest",member="Filters",model_path="services/service-com-amazonaws-ec2-amazonec2/smithy-model/com-amazonaws-ec2-amazonec2.json")
 /// ```
 ///
-/// That list is the whole catalog this operation answers — unlike `DescribeTransitGateways`,
-/// whose own list publishes the `tag-key` and `tag:<key>` family, this one publishes no tag
-/// filter — and every entry must be answered by [`filter_values`].
-const ROUTE_TABLE_FILTERS: [&str; 5] = [
+/// That list is the whole catalog this operation answers — and every entry must be
+/// answered by [`filter_values`]. The list is longer than the model's own `Filters`
+/// member spells out, because the model carries no `tag:<key>` or `tag-key` entry
+/// and real AWS accepts those two for every EC2 describe operation: `tag:<key>`
+/// matches a tag's value for the key after the colon, and `tag-key` matches a tag's
+/// key itself. `tag:<key>` is the one name with a parameter in it — it is not a
+/// literal name, so it cannot sit in the list below, and is documented separately.
+/// A caller that asks for `tag:` with no key after it is asking for no tag at all,
+/// so that name is refused rather than answered.
+const ROUTE_TABLE_FILTERS: [&str; 6] = [
     "default-association-route-table",
     "default-propagation-route-table",
     "state",
+    "tag-key",
     "transit-gateway-id",
     "transit-gateway-route-table-id",
 ];
+/// The prefix that turns a filter name into a tag-value filter: `tag:<key>` matches
+/// a tag's value for the key after the colon.
+const TAG_FILTER_PREFIX: &str = "tag:";
 
 /// Is `name` a filter this operation documents? "Filter names are case-sensitive"
 /// (`Filter$Name`), so the comparison is exact.
 fn is_documented_filter(name: &str) -> bool {
-    ROUTE_TABLE_FILTERS.contains(&name)
+    name.strip_prefix(TAG_FILTER_PREFIX)
+        .is_some_and(|key| !key.is_empty())
+    || ROUTE_TABLE_FILTERS.contains(&name)
 }
 
 /// The values the EC2 filter `name` compares against this route table.
@@ -404,6 +416,15 @@ fn is_documented_filter(name: &str) -> bool {
 /// it selects nothing — the same answer AWS gives for any attribute a resource holds no
 /// value for. `name` is a name [`is_documented_filter`] admitted.
 fn filter_values<'a>(route_table: &'a TransitGatewayRouteTable, name: &str) -> Vec<Cow<'a, str>> {
+    if let Some(key) = name.strip_prefix(TAG_FILTER_PREFIX) {
+        return route_table
+            .tags
+            .iter()
+            .flatten()
+            .filter(|tag| tag.key.as_deref() == Some(key))
+            .filter_map(|tag| tag.value.as_deref().map(Cow::Borrowed))
+        .collect();
+    }
     // A boolean attribute is filtered on the value a client sends for it, which is how the
     // wire renders it: `true` or `false` — the two values the filter's own documentation
     // publishes for both default-role filters. A table whose flag is not set carries no
@@ -419,6 +440,12 @@ fn filter_values<'a>(route_table: &'a TransitGatewayRouteTable, name: &str) -> V
         "default-association-route-table" => flag(route_table.default_association_route_table),
         "default-propagation-route-table" => flag(route_table.default_propagation_route_table),
         "state" => text(route_table.state.as_deref()),
+        "tag-key" => route_table
+                .tags
+                .iter()
+                .flatten()
+                .filter_map(|tag| tag.key.as_deref().map(Cow::Borrowed))
+                .collect(),
         "transit-gateway-id" => text(route_table.transit_gateway_id.as_deref()),
         "transit-gateway-route-table-id" => {
             text(route_table.transit_gateway_route_table_id.as_deref())
