@@ -35,10 +35,14 @@ fn check_test_layout(manifest_dir: &Path) {
     // needed: the first catches a new suite, the second catches a DELETED `mod` line,
     // and watching only the directories would let the orphan rule go quietly stale.
     println!("cargo::rerun-if-changed={}", tests_dir.display());
-    println!(
-        "cargo::rerun-if-changed={}",
-        tests_dir.join("all.rs").display()
-    );
+    // Only watch `all.rs` when it exists: cargo treats a watched path that does not
+    // exist as always changed, so watching a missing `all.rs` re-runs the build
+    // script on every invocation. The `tests/` watch above already notices `all.rs`
+    // being added later.
+    let all_rs = tests_dir.join("all.rs");
+    if all_rs.is_file() {
+        println!("cargo::rerun-if-changed={}", all_rs.display());
+    }
     println!(
         "cargo::rerun-if-changed={}",
         tests_dir.join("all").display()
